@@ -1,9 +1,9 @@
 // Blink World: Anybee and the neighbors appear and disappear. Every time a page opens, chance decides again who is where.
 //   1. somebody small in a drawing (class "maybe"): the surfer far out, the cat on the roof
 //   2. somebody on the edge between two sections, or nobody; sometimes Anybee says something about them
-//   3. another drawing further down on the page
+//   3. other people in the pictures: half of them honey badgers, half of them neighbors
 //   4. somebody crosses the window. Only Anybee stops and talks. Not for people who switched off motion.
-// Drawings: src/art/neighbor-scenes.ts, words: src/data/anybee.json. Without JavaScript the page shows the drawings it has.
+// Drawings: src/art/neighbor-scenes.ts and /cast/….json, words: src/data/anybee.json. Without JavaScript the page shows the drawings it has.
 // To try it: ?neighbors at the end of the address (everybody comes out), ?neighbors=cat (who crosses), ?anybee.
 (() => {
   const asked = new URLSearchParams(location.search), all = asked.has('neighbors') || asked.has('anybee');
@@ -60,10 +60,41 @@
   guests();
   document.addEventListener('blink:more', guests);
 
-  // ---- 3. Another drawing, further down
-  const INSTEAD = { read: ['mentor'], family: ['soup', 'mentor'], friends: ['mentor', 'soup'], crowd: ['showman'], shout: ['showman'], party: ['showman'], counter: ['pupusas'], stall: ['pupusas'], guard: ['samurai'], surf: ['wave'], beach: ['wave'], honey: ['soup'], wonder: ['mentor', 'samurai'], hands: ['soup'], pupusas: ['soup', 'showman'], soup: ['pupusas', 'mentor'], mentor: ['soup', 'showman'], showman: ['mentor', 'pupusas'] };
-  const swaps = mix($$('.feature-pic .scene, .tile-pic .scene').filter((s) => below(s) && !s.closest('.feature-pic, .tile-pic').querySelector('.ab'))).map((s) => [s, INSTEAD[s.getAttribute('class').match(/scene-([\w-]+)/)?.[1]]]).filter(([, to]) => to).slice(0, 2).filter(() => all || chance(0.5));
-  if (swaps.length) fetch('/neighbors-at-work.json').then((r) => r.json()).then((d) => swaps.forEach(([s, to]) => { const name = pick(to); if (d[name]) { s.innerHTML = d[name]; $$('.maybe', s).forEach((g) => { if (chance(0.45)) g.classList.add('is-here'); }); } })).catch(() => {});
+  // ---- 3. Who plays in the pictures (src/lib/casting.ts). About half of the pictures on a page belong to the honey badgers,
+  // the other half to the neighbors. Last time's cast is remembered, so that a reload shows other people in the same places.
+  const seed = +(document.documentElement.dataset.cast ?? 0), pictures = $$('main [data-lead], main [data-leads], .get [data-lead]');
+  const lead = (p) => p.dataset.leads?.split(',')[seed] ?? p.dataset.lead, free = pictures.filter((p) => p.dataset.cast && below(p));
+  if (free.length && !navigator.connection?.saveData) {
+    const key = `cast:${location.pathname}`, last = (store.get(key) ?? '').split(',');
+    const stays = pictures.filter((p) => !free.includes(p)), used = new Map();
+    const use = (who) => used.set(who, (used.get(who) ?? 0) + 1);
+    stays.forEach((p) => use(lead(p)));
+    const can = free.filter((p) => p.dataset.who.startsWith('badger'));
+    // who was a neighbor last time comes first when the honey badgers are handed out
+    const room = Math.round(can.length / 2 + (Math.random() - 0.5) * 0.9);
+    const badgers = new Set(mix(can).sort((a, b) => (last[free.indexOf(a)] === 'badger') - (last[free.indexOf(b)] === 'badger')).slice(0, room));
+    const cast = free.map((p, i) => {
+      const who = p.dataset.who.split(',');
+      if (badgers.has(p)) return 0;
+      const others = mix(who.map((w, k) => [w, k]).filter(([w]) => w !== 'badger')).sort(([a], [b]) => (a === last[i]) - (b === last[i]) || (used.get(a) ?? 0) + (a === 'lion' ? 1 : 0) - (used.get(b) ?? 0) - (b === 'lion' ? 1 : 0));
+      use(others[0][0]);
+      return others[0][1];
+    });
+    store.set(key, free.map((p, i) => p.dataset.who.split(',')[cast[i]]).join());
+    // The drawing comes shortly before people get there. If somebody was faster, nothing changes before their eyes.
+    const show = async (p) => {
+      const i = free.indexOf(p), who = p.dataset.who.split(',')[cast[i]];
+      if (who === p.dataset.lead && !p.dataset.who.split(',').slice(cast[i] + 1).includes(who)) return;
+      const drawings = await fetch(`/cast/${p.dataset.cast}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null), box = p.getBoundingClientRect();
+      if (!drawings || (box.top < innerHeight && box.bottom > 0)) return;
+      const places = p.matches('svg') ? [p] : $$(':scope > svg.buddy, :scope > svg.paw, :scope > svg.over-badger, :scope > svg.over-paws', p);
+      places.forEach((svg, k) => { svg.innerHTML = drawings[cast[i]][k]; });
+      p.dataset.lead = who;
+      $$('.maybe', p).forEach((g) => { if (all || chance(0.45)) g.classList.add('is-here'); });
+    };
+    const near = new IntersectionObserver((list) => list.forEach((e) => { if (e.isIntersecting) { near.unobserve(e.target); show(e.target); } }), { rootMargin: '1800px 0px' });
+    free.forEach((p) => near.observe(p));
+  }
 
   // ---- 4. Across the window
   if (matchMedia('(prefers-reduced-motion: reduce)').matches || navigator.connection?.saveData) return;
