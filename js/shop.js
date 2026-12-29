@@ -9,7 +9,7 @@
   const thing = (id) => $$('.thing').find((t) => t.dataset.id === id);
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch {} };
   let items = read();
-  const same = (a, b) => a.id === b.id && a.color === b.color && a.size === b.size;
+  const same = (a, b) => a.id === b.id && a.color === b.color && a.size === b.size && a.lang === b.lang;
 
   function draw() {
     const count = items.reduce((n, i) => n + i.n, 0), sum = items.reduce((n, i) => n + i.n * thing(i.id).dataset.price, 0);
@@ -23,12 +23,13 @@
     $('.bag-last').hidden = true;
     $('.bag-total b').textContent = `$${sum}`;
     $('.bag-list').replaceChildren(...items.map((i) => {
-      const row = $('template', bag).content.firstElementChild.cloneNode(true), t = thing(i.id), pic = $('.thing-pic, .turntable', t)?.cloneNode(true) ?? $('.peel-wall .cut')?.cloneNode(true);
+      const row = $('template', bag).content.firstElementChild.cloneNode(true), t = thing(i.id), pic = $('.thing-pic, .turntable > img', t)?.cloneNode(true);
       const [less, more] = $$('button', row), change = (n) => { i.n += n; items = items.filter((x) => x.n > 0); save(); draw(); };
-      if (pic) { pic.removeAttribute('tabindex'); pic.removeAttribute('style'); $('.bag-pic', row).append(pic); }
+      if (pic) $('.bag-pic', row).append(pic);
+      if (i.lang) $('.bag-pic', row).dataset.ask = i.lang;
       if (i.color) $('.bag-pic', row).classList.add(`cloth-${i.color}`);
       $('strong', row).textContent = t.dataset.name;
-      $('.bag-words > span', row).textContent = [t.dataset.group, $(`[name="color"][value="${i.color}"]`, t)?.dataset.words, i.size].filter(Boolean).join(', ');
+      $('.bag-words > span', row).textContent = [t.dataset.kind, $(`[name="color"][value="${i.color}"]`, t)?.dataset.words, i.size, $(`option[value="${i.lang}"]`, t)?.textContent].filter(Boolean).join(', ');
       $('.bag-count b', row).textContent = i.n;
       $('.bag-price', row).textContent = `$${i.n * t.dataset.price}`;
       less.addEventListener('click', () => change(-1));
@@ -40,7 +41,7 @@
   $$('.thing').forEach((t) => {
     t.addEventListener('submit', (e) => {
       e.preventDefault();
-      const form = new FormData(t), one = { id: t.dataset.id, color: form.get('color') ?? undefined, size: form.get('size') ?? undefined, n: 1 }, there = items.find((i) => same(i, one));
+      const form = new FormData(t), one = { id: t.dataset.id, color: form.get('color') ?? undefined, size: form.get('size') ?? undefined, lang: form.get('lang') ?? undefined, n: 1 }, there = items.find((i) => same(i, one));
       if (there) there.n++; else items.push(one);
       save();
       draw();
@@ -54,6 +55,52 @@
   open.addEventListener('click', () => { draw(); bag.showModal(); });
   $('.bag-close').addEventListener('click', () => bag.close());
   bag.addEventListener('click', (e) => { if (e.target === bag) bag.close(); });
-  $('.bag-pay').addEventListener('click', () => { const last = $('.bag-last'); last.hidden = false; last.scrollIntoView({ block: 'end' }); });
+  // The last step: nothing is ordered yet. What exists today gets its link to the shop at blinkstuff.com
+  $('.bag-pay').addEventListener('click', () => {
+    const last = $('.bag-last'), order = $('.bag-order'), real = [...new Set(items.map((i) => i.id))].map(thing).filter((t) => t.dataset.page);
+    $$('a', order).forEach((a) => a.remove());
+    real.forEach((t) => { const a = document.createElement('a'); a.href = `https://blinkstuff.com/product/${t.dataset.page}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = `${t.dataset.name}, ${t.dataset.kind}`; order.append(a); });
+    order.hidden = !real.length;
+    last.hidden = false;
+    last.scrollIntoView({ block: 'end' });
+  });
+
+  // The question on the shirt changes with the language
+  $$('.thing select[name="lang"]').forEach((s) => s.addEventListener('change', () => { s.form.dataset.ask = s.value; }));
+
+  // The crochet figures turn around: when somebody points at one, and one after the other while people look at them.
+  // The 24 pictures of a turn are loaded only then, and leave again after it.
+  const dolls = $$('.turntable');
+  if (dolls.length && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const seen = new Set();
+    const turn = async (d, stay) => {
+      d.stay = stay;
+      if (d.turning) return;
+      d.turning = true;
+      const img = new Image();
+      img.alt = '';
+      img.src = d.dataset.turn;
+      try { await img.decode(); } catch { d.turning = false; return; }
+      d.append(img);
+      d.classList.add('is-turning');
+      const end = (e) => { if (e.animationName !== 'turn-y' || d.stay) return; img.removeEventListener('animationiteration', end); d.classList.remove('is-turning'); img.remove(); d.turning = false; };
+      img.addEventListener('animationiteration', end);
+    };
+    dolls.forEach((d) => {
+      d.addEventListener('pointerenter', () => turn(d, true));
+      d.addEventListener('focus', () => turn(d, true));
+      ['pointerleave', 'pointercancel', 'blur'].forEach((e) => d.addEventListener(e, () => { d.stay = false; }));
+    });
+    if (!navigator.connection?.saveData) {
+      const look = new IntersectionObserver((list) => list.forEach((e) => (e.isIntersecting ? seen.add(e.target) : seen.delete(e.target))), { threshold: 0.7 });
+      dolls.forEach((d) => look.observe(d));
+      let last = 0;
+      setInterval(() => {
+        if (document.hidden || bag.open || dolls.some((d) => d.turning)) return;
+        const next = [...seen].sort((a, b) => (a.turned ?? 0) - (b.turned ?? 0) || dolls.indexOf(a) - dolls.indexOf(b))[0];
+        if (next) { next.turned = ++last; turn(next, false); }
+      }, 700);
+    }
+  }
   draw();
 })();
