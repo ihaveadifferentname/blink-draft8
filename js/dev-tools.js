@@ -123,7 +123,7 @@
     const minutes = (n) => (n > 2880 ? `${Math.round(n / 1440)} ${t.days}` : n > 120 ? `${Math.round(n / 60)} ${t.hours}` : `${n} ${t.minutes}`);
     const node = (title, key, net) => {
       const body = el('div'), part = el('section', {}, el('h4', {}, title), body, rows([[t.pubkey, code(key)], [t.explore, NODES[net]?.length ? el('span', { class: 'live-links' }, ...NODES[net].map(([n, u]) => el('a', { href: u + key, target: '_blank', rel: 'noopener' }, n))) : null]]), WALLET[key] ? el('p', {}, t.likely.replace('{w}', WALLET[key])) : null);
-      if (net === 'mainnet') fetch(`https://mempool.space/api/v1/lightning/nodes/${key}`).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => body.append(d?.alias != null ? rows([[t.alias, d.alias], [t.channels, String(d.active_channel_count)], [t.capacity, `${d.capacity / 1e8} BTC`]]) : el('p', {}, t.noNode)));
+      if (net === 'mainnet') fetch(`https://mempool.space/api/v1/lightning/nodes/${key}`, { signal: AbortSignal.timeout(20000) }).then((r) => (r.ok ? r.json() : r.status === 404 ? {} : null)).catch(() => null).then((d) => d && body.append(d.alias != null ? rows([[t.alias, d.alias], [t.channels, String(d.active_channel_count)], [t.capacity, `${d.capacity / 1e8} BTC`]]) : el('p', {}, t.noNode)));
       return part;
     };
     const raw = (o) => el('details', { class: 'live-curl' }, el('summary', {}, t.raw), copy(() => JSON.stringify(o, null, 2)), el('pre', { tabIndex: 0 }, JSON.stringify(o, null, 2)));
@@ -133,7 +133,7 @@
       show.replaceChildren(el('p', {}, t.waiting));
       try {
         if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) {
-          const [user, host] = text.toLowerCase().split('@'), d = await fetch(`https://${host}/.well-known/lnurlp/${encodeURIComponent(user)}`).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
+          const [user, host] = text.toLowerCase().split('@'), d = await fetch(`https://${host}/.well-known/lnurlp/${encodeURIComponent(user)}`, { signal: AbortSignal.timeout(20000) }).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); });
           let words; try { words = JSON.parse(d.metadata).find(([k]) => k === 'text/plain')?.[1]; } catch {}
           show.replaceChildren(rows([[t.lnaddress, text.toLowerCase()], [t.description, words], [t.min, `${d.minSendable / 1000} sats`], [t.max, `${d.maxSendable / 1000} sats`], [t.comment, d.commentAllowed ? t.chars.replace('{n}', d.commentAllowed) : null], ['Nostr', d.allowsNostr ? '✓' : null], ['Callback', d.callback ? code(d.callback) : null]]), raw(d));
           return;
